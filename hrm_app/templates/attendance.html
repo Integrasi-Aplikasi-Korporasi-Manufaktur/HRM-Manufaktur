@@ -161,6 +161,7 @@
         <thead>
           <tr>
             <th class="ui-sticky-left">Karyawan</th>
+            <th title="Jam kerja per hari; batang gelap = ada lembur">Tren Harian</th>
             <th class="text-right">Hari</th>
             <th class="text-right">Jam Reguler</th>
             <th class="text-right">Lembur Internal</th>
@@ -552,7 +553,7 @@ function renderAttendance() {
       <td class="whitespace-nowrap">${fmtDate(a.work_date, true)}</td>
       <td>${statusBadge(a.status)}</td>
       <td class="text-right tabular-nums whitespace-nowrap">${fmtHours(a.regular_hours)} jam</td>
-      <td class="text-right tabular-nums whitespace-nowrap ${ot > 0 ? "font-semibold text-emerald-700" : "text-slate-400"}">
+      <td class="text-right tabular-nums whitespace-nowrap ${ot > 0 ? "font-semibold text-blue-700" : "text-slate-400"}">
         ${a.source === "SCM_SYNC" ? '<span class="badge badge-blue mr-1" title="Hasil sinkron SCM (Kelompok 8)">SCM</span>' : ""}${ot > 0 ? "+" : ""}${fmtHours(ot)} jam
       </td>
       <td class="text-slate-600"><div class="w-40 truncate" title="${esc(a.note)}">${esc(a.note) || '<span class="text-slate-300">—</span>'}</div></td>
@@ -747,9 +748,13 @@ function renderOvertime() {
   for (const a of state.attendance) {
     const r = byEmp.get(a.employee_id) || {
       employee_id: a.employee_id, full_name: a.full_name, employee_code: a.employee_code,
-      department_name: a.department_name, days: new Set(), reg: 0, otInternal: 0, otScm: 0,
+      department_name: a.department_name, days: new Set(), reg: 0, otInternal: 0, otScm: 0, daily: new Map(),
     };
     r.days.add(a.work_date);
+    const d = r.daily.get(a.work_date) || { reg: 0, ot: 0 };
+    d.reg += Number(a.regular_hours || 0);
+    d.ot += Number(a.overtime_hours || 0);
+    r.daily.set(a.work_date, d);
     r.reg += Number(a.regular_hours || 0);
     if (a.source === "SCM_SYNC") r.otScm += Number(a.overtime_hours || 0);
     else r.otInternal += Number(a.overtime_hours || 0);
@@ -769,19 +774,31 @@ function renderOvertime() {
     staticStat(fmtHours(totalScm), "Jam dari SCM") +
     staticStat(formatRupiah(all.reduce((s, r) => s + r.pay, 0)), "Estimasi upah lembur");
 
+  const periodDates = [...new Set(state.attendance.map(a => a.work_date))].sort();
+  const maxDay = Math.max(1, ...all.flatMap(r => [...r.daily.values()].map(d => d.reg + d.ot)));
+  const trend = r => `<span class="ui-trend">${periodDates.map(dt => {
+    const d = r.daily.get(dt) || { reg: 0, ot: 0 };
+    const total = d.reg + d.ot;
+    const day = new Date(dt + "T00:00:00").toLocaleDateString("id-ID", { weekday: "short", day: "numeric" });
+    const tip = `${day}: ${fmtHours(d.reg)} jam reguler${d.ot ? ` + ${fmtHours(d.ot)} jam lembur` : ""}`;
+    const cls = total === 0 ? "is-zero" : d.ot > 0 ? "is-ot" : "";
+    return `<span class="${cls}" style="height:${Math.max(2, Math.round((total / maxDay) * 18))}px" title="${esc(tip)}"></span>`;
+  }).join("")}</span>`;
+
   const rows = all.filter(r => !q || `${r.full_name} ${r.employee_code}`.toLowerCase().includes(q));
   document.getElementById("overtime-body").innerHTML = rows.length ? rows.map(r => {
     const emp = state.employees.get(r.employee_id) || {};
-    return `<tr data-tone="${r.ot > 0 ? "green" : "slate"}">
+    return `<tr>
       <td class="ui-sticky-left">${personCell(r.full_name, r.employee_code, emp.position_title)}</td>
+      <td>${trend(r)}</td>
       <td class="text-right tabular-nums">${r.days.size}</td>
       <td class="text-right tabular-nums whitespace-nowrap">${fmtHours(r.reg)} jam</td>
       <td class="text-right tabular-nums whitespace-nowrap">${fmtHours(r.otInternal)} jam</td>
       <td class="text-right tabular-nums whitespace-nowrap">${r.otScm ? `<span class="badge badge-blue">${fmtHours(r.otScm)} jam</span>` : '<span class="text-slate-400">0 jam</span>'}</td>
       <td class="text-right tabular-nums whitespace-nowrap text-slate-600">${formatRupiah(r.rate)}</td>
-      <td class="text-right tabular-nums whitespace-nowrap font-semibold ui-sticky-right ${r.pay ? "text-emerald-700" : "text-slate-400"}">${formatRupiah(r.pay)}</td>
+      <td class="text-right tabular-nums whitespace-nowrap font-semibold ui-sticky-right ${r.pay ? "text-blue-700" : "text-slate-400"}">${formatRupiah(r.pay)}</td>
     </tr>`;
-  }).join("") : emptyRow(7, "Belum ada data lembur pada periode ini.");
+  }).join("") : emptyRow(8, "Belum ada data lembur pada periode ini.");
 }
 
 /* ---------- cuti ---------- */

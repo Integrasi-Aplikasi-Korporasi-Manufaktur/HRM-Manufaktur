@@ -1,16 +1,17 @@
 {% extends "base.html" %}
 {% block page_header %}{% endblock %}
 {% block content %}
-<div class="ui-titlebar">
-  <h1 class="ui-page-title">Dashboard Eksekutif</h1>
-  <div class="ui-titlebar-actions">
-    <a href="/payroll" class="ui-btn ui-btn-primary">Proses Payroll ({{ default_period }})</a>
+<section class="mfg-hero" aria-labelledby="dash-company-name">
+  <div class="mfg-hero-photo" style="background-image:url('/static/img/pabrik.webp')" role="img" aria-label="Lantai produksi pabrik komponen otomotif"></div>
+  <div class="mfg-hero-body">
+    <div class="min-w-0">
+      <div class="mfg-hero-eyebrow">Dashboard Eksekutif</div>
+      <h1 class="mfg-hero-title" id="dash-company-name">{{ company.company_name }}</h1>
+      <div class="mfg-hero-sub">{{ company.industry_label }}</div>
+    </div>
+    <a href="/payroll" class="ui-btn ui-btn-primary mfg-hero-action">Proses Payroll ({{ default_period }})</a>
   </div>
-</div>
-
-<div class="ui-panel dash-profile">
-  <h2 class="text-lg font-semibold" id="dash-company-name">{{ company.company_name }}</h2>
-</div>
+</section>
 
 <!-- KPI -->
 <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -31,7 +32,7 @@
   </div>
   <div class="ui-panel dash-kpi">
     <div class="dash-kpi-label">Payroll {{ default_period }}</div>
-    <div class="dash-kpi-value text-emerald-700" id="kpi-payroll-net">Belum dibuat</div>
+    <div class="dash-kpi-value" id="kpi-payroll-net">Belum dibuat</div>
     <div class="dash-kpi-foot" id="kpi-payroll-status">Status: -</div>
   </div>
 </div>
@@ -67,7 +68,7 @@
       <div class="dash-day-grid" id="sum-attendance"></div>
       <div class="dash-strip" id="day-strip" aria-label="Komposisi kehadiran per hari"></div>
       <div class="dash-legend">
-        <span><i style="background:#0e9f6e"></i>Hadir</span>
+        <span><i style="background:var(--ui-primary)"></i>Hadir</span>
         <span><i style="background:#f59e0b"></i>Terlambat</span>
         <span><i style="background:#d4d4d4"></i>Izin/sakit/cuti</span>
         <span><i style="background:#ef4444"></i>Alpha</span>
@@ -170,7 +171,7 @@ function renderDay() {
   document.getElementById("day-next").disabled = dayState.idx === dayState.dates.length - 1;
 
   grid.innerHTML =
-    mini(`${c.HADIR}<span class="dash-mini-of">/${dayState.activeCount}</span>`, "Hadir tepat waktu", "text-emerald-700") +
+    mini(`${c.HADIR}<span class="dash-mini-of">/${dayState.activeCount}</span>`, "Hadir tepat waktu", "text-blue-700") +
     mini(c.TERLAMBAT, "Terlambat", c.TERLAMBAT ? "text-amber-600" : "") +
     mini(c.AWAY, "Izin / sakit / cuti") +
     mini(c.ALPHA, "Alpha", c.ALPHA ? "text-rose-600" : "") +
@@ -184,7 +185,7 @@ function renderDay() {
     const label = day.toLocaleDateString("id-ID", { weekday: "short" }) + " " + day.getDate();
     const tip = `${label}: ${k.HADIR} hadir, ${k.TERLAMBAT} terlambat, ${k.AWAY} izin/sakit/cuti, ${k.ALPHA} alpha`;
     return `<button type="button" class="dash-strip-day ${i === dayState.idx ? "is-active" : ""}" onclick="selectDay(${i})" title="${esc(tip)}" aria-label="${esc(tip)}">
-      <span class="dash-strip-bar">${seg(k.HADIR, "#0e9f6e")}${seg(k.TERLAMBAT, "#f59e0b")}${seg(k.AWAY, "#d4d4d4")}${seg(k.ALPHA, "#ef4444")}</span>
+      <span class="dash-strip-bar">${seg(k.HADIR, "var(--ui-primary)")}${seg(k.TERLAMBAT, "#f59e0b")}${seg(k.AWAY, "#d4d4d4")}${seg(k.ALPHA, "#ef4444")}</span>
       <span class="dash-strip-label">${esc(label)}</span>
     </button>`;
   }).join("");

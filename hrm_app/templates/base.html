@@ -9,7 +9,11 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="/static/js/tw-palette.js?v=4"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=17" />
+  <link rel="stylesheet" href="/static/css/app.css?v=20" />
+  <script>
+    /* Pulihkan mode gelap sebelum render agar tidak berkedip */
+    try { if (localStorage.getItem("hrm.dark") === "1") document.documentElement.classList.add("dark"); } catch (e) {}
+  </script>
 </head>
 <body class="hr-body">
 {%- set company_initials = (company.company_name or "HR").replace("PT ", "").split(" ") | map("first") | join("") -%}
@@ -47,10 +51,10 @@
   <!-- ============ Sidebar ============ -->
   <aside class="hr-nav no-print" id="hr-nav" aria-label="Navigasi utama">
     <div class="hr-brand">
-      <span class="hr-brand-logo">{{ company_initials[:2] | upper }}</span>
+      <span class="hr-brand-logo">HR</span>
       <div class="min-w-0">
-        <div class="hr-brand-name" title="{{ company.company_name }}">{{ company.company_name }}</div>
-        <div class="hr-brand-sub">HRM · Kelompok 12</div>
+        <div class="hr-brand-name">HRM Enterprise</div>
+        <div class="hr-brand-sub">Kelompok 12 · IAK UAS</div>
       </div>
     </div>
 
@@ -88,11 +92,25 @@
 
   <!-- ============ Konten ============ -->
   <div class="hr-content">
-    <header class="hr-mobilebar no-print">
-      <button type="button" class="hr-nav-toggle" onclick="toggleNav()" aria-label="Buka menu">
-        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-      </button>
-      <span class="font-semibold truncate">{{ page_title }}</span>
+    <header class="hr-topbar no-print">
+      <div class="hr-topbar-left">
+        <button type="button" class="hr-nav-toggle hr-mobile-only" onclick="toggleNav()" aria-label="Buka menu">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <span class="font-semibold truncate hr-mobile-only">{{ page_title }}</span>
+      </div>
+      <div class="hr-topbar-right">
+        <button type="button" id="dark-mode-toggle" class="hr-theme-btn" onclick="toggleDarkMode()" title="Mode Gelap / Terang" aria-label="Ganti mode gelap atau terang">
+          <span aria-hidden="true">🌙</span><span>Dark</span>
+        </button>
+        <div class="hr-topbar-company" title="{{ company.company_name }}">
+          <span class="hr-brand-logo">{{ company_initials[:2] | upper }}</span>
+          <div class="min-w-0">
+            <div class="hr-brand-name">{{ company.company_name }}</div>
+            <div class="hr-brand-sub">{{ company.industry_label }}</div>
+          </div>
+        </div>
+      </div>
     </header>
     <main class="hr-main">
       {% block page_header %}<div class="ui-titlebar"><h1 class="ui-page-title">{{ page_title }}</h1></div>{% endblock %}
@@ -115,6 +133,20 @@
       document.querySelectorAll(".hr-menu-link[data-sub]").forEach(a => a.classList.toggle("is-active", a.dataset.sub === key));
       if (isMobileNav()) toggleNav(false);
     }
+    function syncDarkToggle() {
+      const btn = document.getElementById("dark-mode-toggle");
+      if (!btn) return;
+      const isDark = document.documentElement.classList.contains("dark");
+      btn.innerHTML = isDark
+        ? '<span aria-hidden="true">☀️</span><span>Light</span>'
+        : '<span aria-hidden="true">🌙</span><span>Dark</span>';
+    }
+    function toggleDarkMode() {
+      const isDark = document.documentElement.classList.toggle("dark");
+      try { localStorage.setItem("hrm.dark", isDark ? "1" : "0"); } catch (e) {}
+      syncDarkToggle();
+    }
+    syncDarkToggle();
   </script>
   {% block scripts %}{% endblock %}
 </body>

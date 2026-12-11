@@ -56,6 +56,8 @@ def test_all_web_pages_render_200(hrm_client: TestClient):
         resp = hrm_client.get(route)
         assert resp.status_code == 200, f"Gagal merender {route}"
         assert "HRM" in resp.text
+        assert "theme-switcher" not in resp.text
+        assert "Tema studi kasus" not in resp.text
 
 
 def test_theme_switching_preserves_custom_partner_url(hrm_client: TestClient):
@@ -400,24 +402,14 @@ def test_contract_headers_error_envelope_and_k3_gate(hrm_client: TestClient):
     assert unauth_body["error"]["request_id"] == "req-err-401"
     assert "detail" in unauth_body
 
-    # 2. Switch ke manufaktur & tambah sertifikat EXPIRED pada EMP-003 (gate K3 SCM)
+    # 2. Switch ke manufaktur & cek daftar karyawan eksternal (k3_valid/k3_expiry_date ikut) serta alias role=sales
     sw = hrm_client.post("/api/v1/system/switch-theme", json={"theme_key": "manufaktur", "preserve_partners": True})
     assert sw.status_code == 200
-    emps = hrm_client.get("/api/v1/employees").json()
-    emp3 = next(e for e in emps if e["employee_code"] == "EMP-003")
 
-    cert_exp = hrm_client.post(
-        "/api/v1/certifications",
-        json={
-            "employee_id": emp3["id"],
-            "cert_name": "K3 Operator Press",
-            "issuer": "Kemnaker RI",
-            "issued_date": "2023-01-01",
-            "expiry_date": "2024-01-01",
-            "status": "EXPIRED",
-        },
-    )
-    assert cert_exp.status_code == 201
+    emp_page = hrm_client.get("/employees")
+    assert emp_page.status_code == 200
+    assert "openCertModal" not in emp_page.text
+    assert "cert-modal" not in emp_page.text
 
     tok = hrm_client.post("/oauth/token", json={"client_id": "kel8_scm", "client_secret": "secret-kel8-scm"}).json()["access_token"]
     headers = {"Authorization": f"Bearer {tok}"}
@@ -425,13 +417,23 @@ def test_contract_headers_error_envelope_and_k3_gate(hrm_client: TestClient):
     ops_all = hrm_client.get("/api/v1/external/employees?role=SCM_OPS", headers=headers).json()["items"]
     ext_emp3 = next(it for it in ops_all if it["employee_code"] == "EMP-003")
     assert ext_emp3["cost_center"] == "CC-200"
-    assert ext_emp3["k3_status"] == "EXPIRED"
-    assert ext_emp3["k3_valid"] is False
-    assert ext_emp3["assignable"] is False
+    assert ext_emp3["assignable"] is True
+    assert "k3_status" not in ext_emp3
+    assert ext_emp3["k3_valid"] is True
+    assert ext_emp3["k3_expiry_date"] == "2029-12-31"
 
-    # Filter k3_valid=true wajib mengecualikan EMP-003
+    # Filter k3_valid: EMP-003 (2029-12-31) valid, EMP-004 (2025-06-30) kedaluwarsa
     ops_valid = hrm_client.get("/api/v1/external/employees?role=SCM_OPS&k3_valid=true", headers=headers).json()["items"]
-    assert all(it["employee_code"] != "EMP-003" for it in ops_valid)
+    valid_codes = {it["employee_code"] for it in ops_valid}
+    assert "EMP-003" in valid_codes
+    assert "EMP-004" not in valid_codes
+    assert all(it["k3_valid"] is True for it in ops_valid)
+
+    ops_invalid = hrm_client.get("/api/v1/external/employees?role=SCM_OPS&k3_valid=false", headers=headers).json()["items"]
+    invalid_codes = {it["employee_code"] for it in ops_invalid}
+    assert "EMP-004" in invalid_codes
+    assert "EMP-003" not in invalid_codes
+    assert all(it["k3_valid"] is False for it in ops_invalid)
 
     # Alias role=sales wajib mengembalikan CRM_SALES
     sales_alias = hrm_client.get("/api/v1/external/employees?role=sales", headers=headers)
@@ -893,3 +895,72 @@ def test_integration_partner_preview_keuangan_10_rows(hrm_client):
         assert body["rows"][0]["kategori"] == "Anggaran Cost Center"
     finally:
         s_fin.should_exit = True
+
+
+def test_external_approval_callback_payroll_rejected_and_approved(hrm_client: TestClient):
+    """Memastikan POST /api/v1/external/approvals/{id} menyimpan status REJECTED + alasan & idempoten."""
+    gen = hrm_client.post("/api/v1/payroll/generate", json={"period": "2026-11", "sync_external": False})
+    assert gen.status_code == 200
+
+    tok_crm = hrm_client.post("/oauth/token", json={"client_id": "kel7_crm", "client_secret": "secret-kel7-crm"}).json()["access_token"]
+    forbid = hrm_client.post(
+        "/api/v1/external/approvals/1",
+        headers={"Authorization": f"Bearer {tok_crm}", "Idempotency-Key": "approval:1:crm"},
+        json={"kind": "PAYROLL_ACCRUAL", "reference": "PAY-2026-11", "status": "REJECTED", "reason": "x"},
+    )
+    assert forbid.status_code == 403
+
+    tok_fin = hrm_client.post("/oauth/token", json={"client_id": "kel2_keuangan", "client_secret": "secret-kel2-keuangan"}).json()["access_token"]
+    rej_payload = {
+        "approval_id": 1,
+        "kind": "PAYROLL_ACCRUAL",
+        "reference": "PAY-2026-11",
+        "status": "REJECTED",
+        "decided_by": "fin-demo",
+        "reason": "Biaya terlalu besar",
+        "result": None,
+    }
+    rej = hrm_client.post(
+        "/api/v1/external/approvals/1",
+        headers={"Authorization": f"Bearer {tok_fin}", "Idempotency-Key": "approval:1:REJECTED"},
+        json=rej_payload,
+    )
+    assert rej.status_code == 200
+    assert rej.json()["status"] == "REJECTED"
+
+    # Replay idempoten & konflik payload berbeda
+    replay = hrm_client.post(
+        "/api/v1/external/approvals/1",
+        headers={"Authorization": f"Bearer {tok_fin}", "Idempotency-Key": "approval:1:REJECTED"},
+        json=rej_payload,
+    )
+    assert replay.status_code == 200
+    conflict = hrm_client.post(
+        "/api/v1/external/approvals/1",
+        headers={"Authorization": f"Bearer {tok_fin}", "Idempotency-Key": "approval:1:REJECTED"},
+        json={**rej_payload, "status": "APPROVED"},
+    )
+    assert conflict.status_code == 409
+
+    pr = hrm_client.get("/api/v1/payroll/2026-11").json()
+    assert pr["status"] == "REJECTED"
+    assert "Biaya terlalu besar" in pr["finance_note"]
+
+    # Callback APPROVED mengembalikan ke SENT_TO_FINANCE (menunggu PAID)
+    apr = hrm_client.post(
+        "/api/v1/external/approvals/2",
+        headers={"Authorization": f"Bearer {tok_fin}", "Idempotency-Key": "approval:2:APPROVED"},
+        json={
+            "approval_id": 2,
+            "kind": "PAYROLL_ACCRUAL",
+            "reference": "PAY-2026-11",
+            "status": "APPROVED",
+            "decided_by": "fin-checker",
+            "result": {"finance_ref": "FIN-APR-2"},
+        },
+    )
+    assert apr.status_code == 200
+    assert apr.json()["status"] == "SENT_TO_FINANCE"
+    pr2 = hrm_client.get("/api/v1/payroll/2026-11").json()
+    assert pr2["status"] == "SENT_TO_FINANCE"
+    assert "Disetujui Keuangan" in pr2["finance_note"]

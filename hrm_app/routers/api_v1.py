@@ -7,14 +7,14 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from hrm_app.auth import get_current_partner, hash_secret, issue_access_token, record_integration_log
+from hrm_app.auth import get_current_partner, hash_secret, issue_access_token, record_integration_log, require_scope
 from hrm_app.config import DEFAULT_PERIOD
 from hrm_app.database import db_session
 from hrm_app.schemas import (
     ApplicantCreate,
     ApplicantStageUpdate,
+    ApprovalCallbackRequest,
     AttendanceCreate,
-    CertificationCreate,
     EmployeeCreate,
     EmployeeUpdate,
     InboundClientCreate,
@@ -61,76 +61,6 @@ def _normalize_external_role(role: Optional[str]) -> Optional[str]:
         "OPS": "SCM_OPS",
     }
     return aliases.get(normalized, normalized)
-
-
-def _compute_k3_summary(certs: list[dict[str, Any]], emp_status: str, today: str) -> dict[str, Any]:
-    """Menghitung status validitas sertifikasi K3 dan kelayakan penugasan (gate SCM)."""
-    today_d = date.fromisoformat(today)
-    has_expired = False
-    has_expiring_soon = False
-    has_valid = False
-
-    for c in certs:
-        exp_str = str(c.get("expiry_date") or "").strip()
-        exp_past = False
-        exp_soon = False
-        if exp_str:
-            try:
-                exp_d = date.fromisoformat(exp_str)
-                days_left = (exp_d - today_d).days
-                if days_left < 0:
-                    exp_past = True
-                elif days_left <= 30:
-                    exp_soon = True
-            except ValueError:
-                pass
-        if str(c.get("status", "")).upper() == "EXPIRED" or exp_past:
-            has_expired = True
-        elif exp_soon:
-            has_expiring_soon = True
-        else:
-            has_valid = True
-
-    if has_expired:
-        k3_status = "EXPIRED"
-    elif has_expiring_soon:
-        k3_status = "EXPIRING_SOON"
-    elif has_valid:
-        k3_status = "VALID"
-    else:
-        k3_status = "NONE"
-
-    k3_valid = k3_status in ("VALID", "EXPIRING_SOON")
-    assignable = emp_status == "AKTIF" and k3_status != "EXPIRED"
-    return {
-        "k3_status": k3_status,
-        "k3_valid": k3_valid,
-        "assignable": assignable,
-        "certifications_count": len(certs),
-    }
-
-
-def _attach_k3_metadata(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Melampirkan status sertifikasi K3 ke daftar record karyawan eksternal."""
-    if not rows:
-        return rows
-    emp_ids = [r["id"] for r in rows]
-    placeholders = ",".join("?" for _ in emp_ids)
-    cert_rows = conn.execute(
-        f"SELECT * FROM certifications WHERE employee_id IN ({placeholders})",
-        emp_ids,
-    ).fetchall()
-    certs_by_emp: dict[int, list[dict[str, Any]]] = {}
-    for c in cert_rows:
-        certs_by_emp.setdefault(c["employee_id"], []).append(dict(c))
-
-    today = datetime.now().strftime("%Y-%m-%d")
-    enriched = []
-    for r in rows:
-        emp_id = r.pop("id")
-        r.update(_compute_k3_summary(certs_by_emp.get(emp_id, []), r["status"], today))
-        enriched.append(r)
-    return enriched
 
 
 def _next_code(conn: sqlite3.Connection, table: str, col: str, prefix: str, width: int = 3) -> str:
@@ -189,14 +119,16 @@ def external_list_employees(
     request: Request,
     role: Optional[str] = Query(default=None, description="Filter integration_role: CRM_SALES (atau sales), SCM_OPS (atau ops), INTERNAL, FINANCE"),
     status_filter: Optional[str] = Query(default="AKTIF", alias="status"),
-    k3_valid: Optional[bool] = Query(default=None, description="Filter karyawan dengan sertifikasi K3 tidak expired (true/false)"),
-    partner: dict[str, Any] = Depends(get_current_partner),
+    k3_valid: Optional[bool] = Query(default=None, description="Filter sertifikat K3: true = k3_expiry_date >= hari ini, false = kedaluwarsa/belum ada"),
+    partner: dict[str, Any] = Depends(require_scope("read")),
 ) -> dict[str, Any]:
-    """[Untuk CRM Kel. 7 & SCM Kel. 8] Mengambil daftar karyawan terotorisasi beserta cost_center dan status K3."""
+    """[Untuk CRM Kel. 7 & SCM Kel. 8] Mengambil daftar karyawan terotorisasi beserta cost_center."""
     normalized_role = _normalize_external_role(role)
+    today = date.today().isoformat()
     sql = """
-        SELECT e.id, e.employee_code, e.full_name, e.email, e.phone, d.code AS department_code,
-               d.name AS department_name, d.cost_center, e.position_title, e.integration_role, e.status
+        SELECT e.employee_code, e.full_name, e.email, e.phone, d.code AS department_code,
+               d.name AS department_name, d.cost_center, e.position_title, e.integration_role, e.status,
+               e.k3_expiry_date
         FROM employees e
         JOIN departments d ON d.id = e.department_id
         WHERE 1=1
@@ -208,13 +140,19 @@ def external_list_employees(
     if status_filter:
         sql += " AND e.status = ?"
         params.append(status_filter)
+    if k3_valid is True:
+        sql += " AND e.k3_expiry_date IS NOT NULL AND e.k3_expiry_date >= ?"
+        params.append(today)
+    elif k3_valid is False:
+        sql += " AND COALESCE(e.k3_expiry_date >= ?, 0) = 0"
+        params.append(today)
     sql += " ORDER BY e.employee_code"
 
     with db_session() as conn:
-        raw_rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-        rows = _attach_k3_metadata(conn, raw_rows)
-    if k3_valid is not None:
-        rows = [r for r in rows if r["k3_valid"] == k3_valid]
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    for r in rows:
+        r["assignable"] = r["status"] == "AKTIF"
+        r["k3_valid"] = bool(r.get("k3_expiry_date")) and r["k3_expiry_date"] >= today
 
     record_integration_log(
         "INBOUND", partner["client_id"], "GET", str(request.url.path), 200, 2,
@@ -228,14 +166,16 @@ def external_list_employees(
 def external_get_employee(
     employee_code: str,
     request: Request,
-    partner: dict[str, Any] = Depends(get_current_partner),
+    k3_valid: Optional[bool] = Query(default=None, description="Filter sertifikat K3: true = valid, false = kedaluwarsa/belum ada"),
+    partner: dict[str, Any] = Depends(require_scope("read")),
 ) -> dict[str, Any]:
-    """[Untuk Mitra] Mengambil profil satu karyawan berdasarkan kode_karyawan (mis. EMP-001) beserta status K3."""
+    """[Untuk Mitra] Mengambil profil satu karyawan berdasarkan kode_karyawan (mis. EMP-001)."""
     with db_session() as conn:
         row = conn.execute(
             """
-            SELECT e.id, e.employee_code, e.full_name, e.email, e.phone, d.code AS department_code,
-                   d.name AS department_name, d.cost_center, e.position_title, e.integration_role, e.status
+            SELECT e.employee_code, e.full_name, e.email, e.phone, d.code AS department_code,
+                   d.name AS department_name, d.cost_center, e.position_title, e.integration_role, e.status,
+                   e.k3_expiry_date
             FROM employees e
             JOIN departments d ON d.id = e.department_id
             WHERE e.employee_code = ?
@@ -248,7 +188,15 @@ def external_get_employee(
                 employee_code, "Karyawan tidak ditemukan", False,
             )
             raise HTTPException(status_code=404, detail="Karyawan tidak ditemukan")
-        enriched = _attach_k3_metadata(conn, [dict(row)])[0]
+        enriched = dict(row)
+        enriched["assignable"] = enriched["status"] == "AKTIF"
+        enriched["k3_valid"] = bool(enriched.get("k3_expiry_date")) and enriched["k3_expiry_date"] >= date.today().isoformat()
+        if k3_valid is not None and enriched["k3_valid"] != k3_valid:
+            record_integration_log(
+                "INBOUND", partner["client_id"], "GET", str(request.url.path), 404, 1,
+                employee_code, "Karyawan tidak lolos filter k3_valid", False,
+            )
+            raise HTTPException(status_code=404, detail="Karyawan tidak ditemukan")
 
     record_integration_log(
         "INBOUND", partner["client_id"], "GET", str(request.url.path), 200, 1,
@@ -257,11 +205,12 @@ def external_get_employee(
     return enriched
 
 
+
 @router.post("/api/v1/external/manpower-requests", status_code=201, tags=["External Integration API (Mitra)"])
 def external_create_manpower_request(
     payload: ManpowerRequestCreate,
     request: Request,
-    partner: dict[str, Any] = Depends(get_current_partner),
+    partner: dict[str, Any] = Depends(require_scope("write")),
 ) -> dict[str, Any]:
     """[Untuk SCM Kel. 8 / CRM Kel. 7] Mengajukan permintaan penambahan tenaga kerja ke HRM dengan Idempotency-Key."""
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -379,7 +328,7 @@ def external_create_manpower_request(
 @router.get("/api/v1/external/manpower-requests", tags=["External Integration API (Mitra)"])
 def external_list_manpower_requests(
     request: Request,
-    partner: dict[str, Any] = Depends(get_current_partner),
+    partner: dict[str, Any] = Depends(require_scope("read")),
 ) -> dict[str, Any]:
     """[Untuk Mitra] Melihat status permintaan tenaga kerja yang diajukan ke HRM."""
     with db_session() as conn:
@@ -513,6 +462,159 @@ def external_payment_callback(
         "INBOUND", partner["client_id"], "POST", path_str, 200, 2,
         f"batch={batch_code}, payment_status={effective_status}",
         f"Status payroll -> {new_status}", True,
+    )
+    return response_body
+
+
+@router.post("/api/v1/external/approvals/{approval_id}", tags=["External Integration API (Mitra)"])
+def external_approval_callback(
+    approval_id: int,
+    payload: ApprovalCallbackRequest,
+    request: Request,
+    partner: dict[str, Any] = Depends(get_current_partner),
+) -> dict[str, Any]:
+    """[Untuk Keuangan Kel. 2] Callback keputusan maker-checker approval (APPROVED/REJECTED/PENDING) untuk Payroll atau Budget."""
+    if partner.get("client_id") != "kel2_keuangan":
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "FORBIDDEN", "message": "Callback approval hanya menerima klien kel2_keuangan."},
+        )
+
+    idem_key = request.headers.get("Idempotency-Key", "").strip()
+    kind = (payload.kind or "").strip().upper()
+    decision = payload.status.upper()
+    ref = (payload.reference or "").strip()
+    decider = (payload.decided_by or "Keuangan").strip() or "Keuangan"
+    reason_txt = (payload.reason or "").strip()
+
+    canon = {
+        "approval_id": approval_id,
+        "kind": kind,
+        "reference": ref,
+        "status": decision,
+        "reason": reason_txt,
+        "decided_by": decider,
+        "result": payload.result,
+    }
+    payload_hash = hashlib.sha256(json.dumps(canon, sort_keys=True).encode("utf-8")).hexdigest()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    path_str = str(request.url.path)
+
+    with db_session() as conn:
+        if idem_key:
+            rec = conn.execute(
+                "SELECT * FROM idempotency_records WHERE idempotency_key = ?",
+                (idem_key,),
+            ).fetchone()
+            if rec:
+                if rec["payload_hash"] == payload_hash:
+                    cached = json.loads(rec["response_json"])
+                    record_integration_log(
+                        "INBOUND", partner["client_id"], "POST", path_str, 200, 1,
+                        f"approval_id={approval_id}, replay={idem_key}",
+                        f"Idempotent replay -> {cached.get('status')}", True,
+                    )
+                    return cached
+                record_integration_log(
+                    "INBOUND", partner["client_id"], "POST", path_str, 409, 1,
+                    f"approval_id={approval_id}, idem={idem_key}",
+                    "409 Idempotency conflict: payload berbeda", False,
+                )
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "IDEMPOTENCY_CONFLICT",
+                        "message": "Idempotency-Key sudah digunakan dengan payload berbeda.",
+                    },
+                )
+
+        new_status = decision
+        note_text = ""
+
+        if kind in ("PAYROLL_ACCRUAL", ""):
+            run = conn.execute("SELECT * FROM payroll_runs WHERE batch_code = ?", (ref,)).fetchone()
+            if run:
+                if decision == "REJECTED":
+                    new_status = "PAID" if run["status"] == "PAID" else "REJECTED"
+                    note_text = f"Ditolak Keuangan ({decider}): {reason_txt or 'Tanpa alasan'}"
+                    fin_ref = run["finance_batch_ref"] or f"APR-{approval_id}"
+                elif decision == "APPROVED":
+                    new_status = "PAID" if run["status"] == "PAID" else "SENT_TO_FINANCE"
+                    res_dict = payload.result if isinstance(payload.result, dict) else {}
+                    fin_ref = str(
+                        res_dict.get("finance_ref")
+                        or res_dict.get("reference_id")
+                        or run["finance_batch_ref"]
+                        or f"APR-{approval_id}"
+                    )
+                    note_text = f"Disetujui Keuangan ({decider}); diposting menunggu pembayaran."
+                else:
+                    new_status = run["status"]
+                    fin_ref = run["finance_batch_ref"] or f"APR-{approval_id}"
+                    note_text = f"Menunggu approval Keuangan (Approval #{approval_id})."
+
+                conn.execute(
+                    """
+                    UPDATE payroll_runs
+                    SET status = ?, finance_batch_ref = COALESCE(NULLIF(?, ''), finance_batch_ref),
+                        finance_note = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (new_status, fin_ref, note_text, now, run["id"]),
+                )
+            elif kind == "PAYROLL_ACCRUAL":
+                record_integration_log(
+                    "INBOUND", partner["client_id"], "POST", path_str, 404, 1,
+                    f"approval_id={approval_id}, reference={ref}", "Batch payroll tidak ditemukan", False,
+                )
+                raise HTTPException(status_code=404, detail=f"Batch payroll {ref} tidak ditemukan")
+
+        if kind == "BUDGET_RESERVATION" or (not note_text and ref):
+            mr = conn.execute("SELECT * FROM manpower_requests WHERE request_code = ?", (ref,)).fetchone()
+            if not mr:
+                record_integration_log(
+                    "INBOUND", partner["client_id"], "POST", path_str, 404, 1,
+                    f"approval_id={approval_id}, kind={kind}, reference={ref}",
+                    "Referensi approval tidak ditemukan", False,
+                )
+                raise HTTPException(status_code=404, detail=f"Referensi {ref} tidak ditemukan")
+            new_status = "APPROVED" if decision == "APPROVED" else ("REJECTED" if decision == "REJECTED" else "PENDING_APPROVAL")
+            note_text = f"Keputusan Keuangan ({decider}): {new_status}" + (f" - {reason_txt}" if reason_txt else "")
+            conn.execute(
+                "UPDATE manpower_requests SET finance_budget_status = ?, finance_ref = COALESCE(NULLIF(finance_ref, ''), ?) WHERE id = ?",
+                (new_status, f"APR-{approval_id}", mr["id"]),
+            )
+
+        if not note_text:
+            record_integration_log(
+                "INBOUND", partner["client_id"], "POST", path_str, 404, 1,
+                f"approval_id={approval_id}, kind={kind}, reference={ref}",
+                "Referensi approval tidak ditemukan", False,
+            )
+            raise HTTPException(status_code=404, detail=f"Referensi {ref or approval_id} tidak ditemukan")
+
+        response_body = {
+            "approval_id": approval_id,
+            "kind": kind,
+            "reference": ref,
+            "decision": decision,
+            "status": new_status,
+            "reason": reason_txt,
+            "finance_note": note_text,
+        }
+        if idem_key:
+            conn.execute(
+                """
+                INSERT INTO idempotency_records (idempotency_key, endpoint, payload_hash, status_code, response_json, created_at)
+                VALUES (?, ?, ?, 200, ?, ?)
+                """,
+                (idem_key, path_str, payload_hash, json.dumps(response_body, ensure_ascii=False), _utc_iso_now()),
+            )
+
+    record_integration_log(
+        "INBOUND", partner["client_id"], "POST", path_str, 200, 2,
+        f"approval_id={approval_id}, kind={kind}, ref={ref}, decision={decision}",
+        f"{new_status} | {note_text}", True,
     )
     return response_body
 
@@ -699,14 +801,14 @@ def create_employee(payload: EmployeeCreate) -> dict[str, Any]:
                 INSERT INTO employees (
                     employee_code, full_name, email, phone, department_id, position_title,
                     employment_type, integration_role, status, join_date, base_salary,
-                    fixed_allowance, overtime_rate, bank_name, bank_account, leave_quota, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    fixed_allowance, overtime_rate, bank_name, bank_account, leave_quota, k3_expiry_date, notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     emp_code, payload.full_name, payload.email, payload.phone, payload.department_id,
                     payload.position_title, payload.employment_type, payload.integration_role, payload.status,
                     payload.join_date, payload.base_salary, payload.fixed_allowance, payload.overtime_rate,
-                    payload.bank_name, payload.bank_account, payload.leave_quota, payload.notes, now,
+                    payload.bank_name, payload.bank_account, payload.leave_quota, payload.k3_expiry_date, payload.notes, now,
                 ),
             )
             new_id = int(cur.lastrowid)
@@ -756,41 +858,6 @@ def deactivate_or_delete_employee(emp_id: int) -> dict[str, Any]:
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Karyawan tidak ditemukan")
     return {"message": "Status karyawan diubah menjadi NONAKTIF", "id": emp_id}
-
-
-@router.get("/api/v1/employees/{emp_id}/certifications", tags=["Internal HRM - Karyawan"])
-def list_employee_certifications(emp_id: int) -> list[dict[str, Any]]:
-    with db_session() as conn:
-        rows = conn.execute(
-            "SELECT * FROM certifications WHERE employee_id = ? ORDER BY id DESC", (emp_id,)
-        ).fetchall()
-    return [dict(r) for r in rows]
-
-
-@router.post("/api/v1/certifications", status_code=201, tags=["Internal HRM - Karyawan"])
-def add_certification(payload: CertificationCreate) -> dict[str, Any]:
-    with db_session() as conn:
-        try:
-            cur = conn.execute(
-                """
-                INSERT INTO certifications (employee_id, cert_name, issuer, issued_date, expiry_date, status)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (payload.employee_id, payload.cert_name, payload.issuer, payload.issued_date, payload.expiry_date, payload.status),
-            )
-            row = conn.execute("SELECT * FROM certifications WHERE id = ?", (cur.lastrowid,)).fetchone()
-        except sqlite3.IntegrityError:
-            raise HTTPException(status_code=400, detail="employee_id tidak valid")
-    return dict(row)
-
-
-@router.delete("/api/v1/certifications/{cert_id}", tags=["Internal HRM - Karyawan"])
-def delete_certification(cert_id: int) -> dict[str, Any]:
-    with db_session() as conn:
-        cur = conn.execute("DELETE FROM certifications WHERE id = ?", (cert_id,))
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Sertifikasi tidak ditemukan")
-    return {"deleted": cert_id}
 
 
 # ==============================================================================

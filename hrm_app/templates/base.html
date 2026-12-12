@@ -6,132 +6,114 @@
   <title>{{ page_title }} — HRM Kelompok 12 (IAK)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="/static/js/tw-palette.js?v=2"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=14" />
+  <script src="/static/js/tw-palette.js?v=4"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=20" />
   <script>
-    /* Pulihkan status panel modul & mode gelap sebelum render agar tidak berkedip */
-    try {
-      if (localStorage.getItem("hrm.panel") === "collapsed") document.documentElement.classList.add("panel-collapsed");
-      if (localStorage.getItem("hrm.dark") === "1") document.documentElement.classList.add("dark");
-    } catch (e) {}
+    /* Pulihkan mode gelap sebelum render agar tidak berkedip */
+    try { if (localStorage.getItem("hrm.dark") === "1") document.documentElement.classList.add("dark"); } catch (e) {}
   </script>
 </head>
 <body class="hr-body">
-{#- Menu tiap modul: judul panel + daftar sub-halaman. `sub` dipakai halaman bertab (hash). -#}
-{%- set modules = {
-  "dashboard":   {"title": "Dashboard", "items": [{"label": "Ringkasan Eksekutif", "href": "/"}]},
-  "employees":   {"title": "Karyawan", "items": [{"label": "Data Karyawan", "href": "/employees"}]},
-  "attendance":  {"title": "Absensi", "items": [
-                    {"label": "Data Kehadiran", "href": "/attendance#kehadiran", "sub": "kehadiran"},
-                    {"label": "Rekap Lembur", "href": "/attendance#lembur", "sub": "lembur"},
-                    {"label": "Pengajuan Cuti", "href": "/attendance#cuti", "sub": "cuti"}],
-                  "extra": {"label": "Penggajian", "href": "/payroll"}},
-  "recruitment": {"title": "Rekrutmen", "items": [{"label": "Manpower & Kandidat", "href": "/recruitment"}]},
-  "payroll":     {"title": "Penggajian", "items": [{"label": "Proses Payroll & Slip", "href": "/payroll"}],
-                  "extra": {"label": "Data Kehadiran", "href": "/attendance#kehadiran"}},
-  "integration": {"title": "Integrasi", "items": [{"label": "Integration Hub & Log", "href": "/integration"}],
-                  "extra": {"label": "OpenAPI / Swagger", "href": "/docs", "blank": true}},
-} -%}
-{%- set mod = modules.get(active_page, modules["dashboard"]) -%}
 {%- set company_initials = (company.company_name or "HR").replace("PT ", "").split(" ") | map("first") | join("") -%}
+{#- Ikon garis 18px; key dipakai di menu di bawah. -#}
+{%- set icons = {
+  "home": '<path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M10 20v-5h4v5"/>',
+  "check": '<rect x="3.5" y="4.5" width="17" height="16" rx="2"/><path d="M3.5 9.5h17M8 3v3M16 3v3"/><path d="m9 15 2 2 4-4"/>',
+  "clock": '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  "leave": '<path d="M5 20h14"/><path d="M7 20V9.5a5 5 0 0 1 10 0V20"/><path d="M12 4.5V3"/><path d="M10 14h4"/>',
+  "users": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18.5 14.8c1.8.8 2.8 2.6 3 5.2"/>',
+  "briefcase": '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8.5 7V5.5a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2V7"/><path d="M3 12.5h18"/>',
+  "wallet": '<rect x="3" y="5.5" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M15.5 15h2"/>',
+  "plug": '<path d="M9 7V3M15 7V3"/><path d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
+  "book": '<path d="M5 4.5h10a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
+} -%}
+{#- Struktur menu: bagian -> item. `sub` = tab di halaman Absensi (hash). -#}
+{%- set menu = [
+  {"section": "Ringkasan", "items": [
+    {"label": "Dashboard", "href": "/", "icon": "home", "page": "dashboard"}]},
+  {"section": "Absensi", "items": [
+    {"label": "Data Kehadiran", "href": "/attendance#kehadiran", "icon": "check", "page": "attendance", "sub": "kehadiran"},
+    {"label": "Rekap Lembur", "href": "/attendance#lembur", "icon": "clock", "page": "attendance", "sub": "lembur"},
+    {"label": "Pengajuan Cuti", "href": "/attendance#cuti", "icon": "leave", "page": "attendance", "sub": "cuti"}]},
+  {"section": "Kelola", "items": [
+    {"label": "Karyawan", "href": "/employees", "icon": "users", "page": "employees"},
+    {"label": "Rekrutmen", "href": "/recruitment", "icon": "briefcase", "page": "recruitment"},
+    {"label": "Penggajian", "href": "/payroll", "icon": "wallet", "page": "payroll"}]},
+  {"section": "Integrasi", "items": [
+    {"label": "Integration Hub", "href": "/integration", "icon": "plug", "page": "integration"},
+    {"label": "OpenAPI / Swagger", "href": "/docs", "icon": "book", "page": "-", "blank": true}]},
+] -%}
 
   <div class="hr-backdrop no-print" onclick="toggleNav(false)"></div>
 
-  <!-- ============ Navigasi: rail ikon + panel modul ============ -->
+  <!-- ============ Sidebar ============ -->
   <aside class="hr-nav no-print" id="hr-nav" aria-label="Navigasi utama">
-    <div class="hr-rail">
-      <button type="button" class="hr-rail-btn" onclick="togglePanel()" title="Buka/tutup panel menu" aria-label="Buka/tutup panel menu">
-        <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M9.5 3.5v17"/><path d="m13.5 10 2 2-2 2"/></svg>
-      </button>
-
-      <div class="hr-rail-group">
-        <a href="/" class="hr-rail-btn {% if active_page == 'dashboard' %}is-active{% endif %}" title="Dashboard" aria-label="Dashboard">
-          <svg viewBox="0 0 24 24"><path class="f" d="M5.5 9v11h13V9L12 3.8z"/><path d="M3.5 10.5 12 3.5l8.5 7"/><path class="w" d="M10 20v-5h4v5"/></svg>
-        </a>
-      </div>
-      <div class="hr-rail-sep"></div>
-      <div class="hr-rail-group">
-        <a href="/employees" class="hr-rail-btn {% if active_page == 'employees' %}is-active{% endif %}" title="Karyawan" aria-label="Karyawan">
-          <svg viewBox="0 0 24 24"><circle class="f" cx="9" cy="8" r="3.5"/><path class="f" d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5z"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18.5 14.8c1.8.8 2.8 2.6 3 5.2"/></svg>
-        </a>
-        <a href="/attendance" class="hr-rail-btn {% if active_page == 'attendance' %}is-active{% endif %}" title="Absensi" aria-label="Absensi">
-          <svg viewBox="0 0 24 24"><circle class="f" cx="12" cy="12" r="9"/><path class="w" d="M12 7.5V12l3 2"/></svg>
-        </a>
-        <a href="/recruitment" class="hr-rail-btn {% if active_page == 'recruitment' %}is-active{% endif %}" title="Rekrutmen" aria-label="Rekrutmen">
-          <svg viewBox="0 0 24 24"><rect class="f" x="3" y="7" width="18" height="13" rx="2"/><path d="M8.5 7V5.5a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2V7"/><path class="w" d="M3 12.5h18"/></svg>
-        </a>
-      </div>
-      <div class="hr-rail-sep"></div>
-      <div class="hr-rail-group">
-        <a href="/payroll" class="hr-rail-btn {% if active_page == 'payroll' %}is-active{% endif %}" title="Penggajian" aria-label="Penggajian">
-          <svg viewBox="0 0 24 24"><rect class="f" x="5" y="2.5" width="14" height="19" rx="2.5"/><path class="w" d="M8.5 6.5h7"/><path class="w" d="M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01"/></svg>
-        </a>
-        <a href="/integration" class="hr-rail-btn {% if active_page == 'integration' %}is-active{% endif %}" title="Integrasi" aria-label="Integrasi">
-          <svg viewBox="0 0 24 24"><path d="M9 7V3M15 7V3"/><path class="f" d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v4"/></svg>
-        </a>
-      </div>
-
-      <div class="hr-rail-bottom">
-        {% if current_user %}
-        <div class="relative">
-          <button type="button" class="hr-rail-avatar" onclick="toggleUserMenu(event)" title="Akun & pengaturan" aria-haspopup="true">{{ current_user.username[:2] | upper }}</button>
-          <div id="hr-user-menu" class="hr-popover hidden">
-            <div class="px-4 pt-3 pb-2">
-              <div class="text-xs text-slate-500">Masuk sebagai</div>
-              <div class="font-semibold">{{ current_user.username }}</div>
-            </div>
-            <form method="post" action="/logout" class="border-t border-slate-100">
-              <button type="submit" class="hr-popover-item text-rose-700">Keluar</button>
-            </form>
-          </div>
-        </div>
-        {% endif %}
+    <div class="hr-brand">
+      <span class="hr-brand-logo">HR</span>
+      <div class="min-w-0">
+        <div class="hr-brand-name">HRM Enterprise</div>
+        <div class="hr-brand-sub">Kelompok 12 · IAK UAS</div>
       </div>
     </div>
 
-    <div class="hr-panel">
-      <div class="hr-panel-title">{{ mod.title | upper }}</div>
-      <nav class="hr-panel-list">
-        {% for item in mod["items"] %}
-        <a href="{{ item.href }}" class="hr-panel-link {% if not item.sub %}is-active{% endif %}" {% if item.sub %}data-sub="{{ item.sub }}"{% endif %}>{{ item.label }}</a>
-        {% endfor %}
-      </nav>
-      {% if mod.extra %}
-      <div class="hr-panel-sep"></div>
-      <a href="{{ mod.extra.href }}" class="hr-panel-link" {% if mod.extra.blank %}target="_blank" rel="noopener"{% endif %}>
-        <span>{{ mod.extra.label }}</span>
-        <svg viewBox="0 0 24 24" class="hr-panel-ext"><path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg>
+    <nav class="hr-menu">
+      {% for group in menu %}
+      <div class="hr-menu-section">{{ group.section }}</div>
+      {% for item in group["items"] %}
+      <a href="{{ item.href }}"
+         class="hr-menu-link {% if item.page == active_page and not item.sub %}is-active{% endif %}"
+         {% if item.sub %}data-sub="{{ item.sub }}"{% endif %}
+         {% if item.blank %}target="_blank" rel="noopener"{% endif %}>
+        <svg class="hr-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ icons[item.icon] | safe }}</svg>
+        <span class="truncate">{{ item.label }}</span>
+        {% if item.blank %}<svg class="hr-menu-ext" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg>{% endif %}
       </a>
-      {% endif %}
+      {% endfor %}
+      {% endfor %}
+    </nav>
+
+    {% if current_user %}
+    <div class="hr-user">
+      <span class="hr-user-avatar">{{ current_user.username[:2] | upper }}</span>
+      <div class="min-w-0 flex-1">
+        <div class="text-sm font-medium truncate">{{ current_user.username }}</div>
+        <div class="text-xs text-slate-500">Operator HR</div>
+      </div>
+      <form method="post" action="/logout">
+        <button type="submit" class="hr-user-logout" title="Keluar" aria-label="Keluar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4"/><path d="M6 12h10"/></svg>
+        </button>
+      </form>
     </div>
+    {% endif %}
   </aside>
 
   <!-- ============ Konten ============ -->
   <div class="hr-content">
     <header class="hr-topbar no-print">
       <div class="hr-topbar-left">
-        <button type="button" class="hr-rail-btn hr-mobile-only" onclick="toggleNav()" aria-label="Buka menu">
+        <button type="button" class="hr-nav-toggle hr-mobile-only" onclick="toggleNav()" aria-label="Buka menu">
           <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
-        <span class="font-semibold truncate hr-mobile-only">{{ mod.title }}</span>
+        <span class="font-semibold truncate hr-mobile-only">{{ page_title }}</span>
       </div>
       <div class="hr-topbar-right">
         <button type="button" id="dark-mode-toggle" class="hr-theme-btn" onclick="toggleDarkMode()" title="Mode Gelap / Terang" aria-label="Ganti mode gelap atau terang">
           <span aria-hidden="true">🌙</span><span>Dark</span>
         </button>
-        <div class="hr-panel-company hr-topbar-company">
-          <span class="hr-company-logo">{{ company_initials[:2] | upper }}</span>
+        <div class="hr-topbar-company" title="{{ company.company_name }}">
+          <span class="hr-brand-logo">{{ company_initials[:2] | upper }}</span>
           <div class="min-w-0">
-            <div class="hr-company-name" title="{{ company.company_name }}">{{ company.company_name }}</div>
-            <div class="hr-company-sub">HRM · Kelompok 12</div>
+            <div class="hr-brand-name">{{ company.company_name }}</div>
+            <div class="hr-brand-sub">{{ company.industry_label }}</div>
           </div>
         </div>
       </div>
     </header>
     <main class="hr-main">
-      {% block page_header %}<h1 class="ui-page-title">{{ page_title }}</h1>{% endblock %}
+      {% block page_header %}<div class="ui-titlebar"><h1 class="ui-page-title">{{ page_title }}</h1></div>{% endblock %}
       {% block content %}{% endblock %}
     </main>
   </div>
@@ -146,22 +128,9 @@
       const root = document.documentElement;
       root.classList.toggle("nav-open", force ?? !root.classList.contains("nav-open"));
     }
-    function togglePanel() {
-      if (isMobileNav()) return toggleNav(false);
-      const collapsed = document.documentElement.classList.toggle("panel-collapsed");
-      try { localStorage.setItem("hrm.panel", collapsed ? "collapsed" : "open"); } catch (e) {}
-    }
-    function toggleUserMenu(ev) {
-      ev.stopPropagation();
-      document.getElementById("hr-user-menu").classList.toggle("hidden");
-    }
-    document.addEventListener("click", ev => {
-      const menu = document.getElementById("hr-user-menu");
-      if (menu && !ev.target.closest(".hr-rail-avatar") && !ev.target.closest("#hr-user-menu")) menu.classList.add("hidden");
-    });
-    /* Halaman bertab memanggil ini untuk menandai sub-menu aktif di panel modul */
+    /* Halaman bertab memanggil ini untuk menandai item menu aktif */
     function setSubPage(key) {
-      document.querySelectorAll(".hr-panel-link[data-sub]").forEach(a => a.classList.toggle("is-active", a.dataset.sub === key));
+      document.querySelectorAll(".hr-menu-link[data-sub]").forEach(a => a.classList.toggle("is-active", a.dataset.sub === key));
       if (isMobileNav()) toggleNav(false);
     }
     function syncDarkToggle() {
